@@ -1,0 +1,11 @@
+[package]
+name = "aac-keyboard"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+crossterm = "0.29"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29", "layout-cache"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+serialport = { version = "4.10.1", default-features = false }

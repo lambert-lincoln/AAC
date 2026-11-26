@@ -1,0 +1,63 @@
+# AAC Keyboard
+
+Minimal QWERTY keyboard for an arrow-key remote or joystick, built with Rust and Ratatui.
+
+## Run
+
+```sh
+cargo run --release
+```
+
+Use **arrow keys** to move, **Enter** to select, and **Esc** to exit.
+From the top keyboard row, press **Up** to enter **DID YOU MEAN:** suggestions. Use **Left/Right** to choose a phrase, **Enter** to fill the message, and **Down** to return to the keyboard. Select **Speak** to say and save it.
+The bottom row contains Space, Backspace, punctuation, Speak, and Clear.
+
+## ESP32 joystick over USB
+
+Connect the ESP32 to the Raspberry Pi with a data-capable USB cable. The joystick uses **GPIO34 (X)**, **GPIO35 (Y)**, and **GPIO27 (center press)**, with VCC at **3.3V** and common GND.
+
+The existing ESP32 Arduino test sketch works as-is: it streams lines like `X: 0 | Y: 2048 | X- | Button: RELEASED` at **115200 baud**. The Rust app maps `X-` to Left, `X+` to Right, `Y-` to Up, `Y+` to Down, and `Button: PRESSED` to Enter/select. Return to center to make another single move, or hold a direction for automatic repeat after 500 ms. For reliable short button presses, change the ESP32 sketch's `delay(150)` to `delay(20)`. Leave the joystick centered during ESP32 startup calibration.
+
+The app scans for USB serial ports (`/dev/ttyUSB*` or `/dev/ttyACM*` on Raspberry Pi OS), automatically reconnects when reattached, and remains usable with the keyboard if the controller is absent. To choose a port explicitly:
+
+```sh
+AAC_SERIAL_PORT=/dev/ttyUSB0 cargo run --release
+```
+
+Find your actual port with `ls /dev/ttyUSB* /dev/ttyACM* 2>/dev/null`. Close the Arduino Serial Monitor before running the Rust app. If Linux denies access, add your account to the `dialout` group using `sudo usermod -aG dialout "$USER"` and sign out and back in.
+
+## Test the predictions
+
+```sh
+cargo run -- --demo
+```
+
+This opens `data/mock.db`, a seeded SQLite history with randomized timestamps and 1–3 word assistance requests. The database contains repeated phrases with deliberately different **frequency, time match, and recency** profiles. The five highest-ranked suggestions appear horizontally.
+
+To regenerate the demo with time patterns relative to the current local time:
+
+```sh
+cargo run -- --reset-demo
+```
+
+To inspect the underlying rows:
+
+```sh
+sqlite3 -header -column data/mock.db 'SELECT time, text FROM history ORDER BY time DESC LIMIT 15;'
+```
+
+Normal mode (`cargo run`) stores completed messages in `data/history.db`. The `history` table has two columns: `time` (full date and 24-hour time with timezone) and `text` (with surrounding whitespace removed). A row is added only when **Speak** is selected with a nonempty message, even if the OS has no speech engine installed. Typing, correcting, clearing, or selecting a suggestion does not save an input. Existing databases may still contain the unused `input_events` table created by an earlier version; it receives no new rows.
+
+Scores use normalized frequency, Gaussian similarity to historical times (120-minute width, wrapping at midnight), and inverse recency decay (24-hour constant):
+
+`score = 0.4 * frequency + 0.4 * time_match + 0.2 * recency`
+
+Case-insensitive matching prefers phrases that start with the entered text, then fills remaining slots with phrases containing it elsewhere.
+
+On macOS, **Speak** uses the built-in `say` command. On Raspberry Pi OS/Linux, install `espeak-ng` first:
+
+```sh
+sudo apt install espeak-ng
+```
+
+Requires a terminal at least 66 columns by 24 rows. The predictor works entirely offline.
