@@ -9,6 +9,15 @@ cargo run --release
 ```
 
 Use **arrow keys** to move, **Enter** to select, and **Esc** to exit.
+
+**For joystick operation on the Raspberry Pi, explicitly specify the ESP32 serial port when launching the crate:**
+
+```sh
+AAC_SERIAL_PORT=/dev/ttyUSB0 cargo run --release
+```
+
+Replace `/dev/ttyUSB0` with the actual ESP32 port if different (see below). Use this launch command for joystick operation in both local terminals and Raspberry Pi Connect.
+
 From the top keyboard row, press **Up** to enter **DID YOU MEAN:** suggestions. Use **Left/Right** to choose a phrase, **Enter** to fill the message, and **Down** to return to the keyboard. Select **Speak** to say and save it.
 The bottom row contains Space, Backspace, punctuation, Speak, and Clear.
 
@@ -18,7 +27,7 @@ Connect the ESP32 to the Raspberry Pi with a data-capable USB cable. The joystic
 
 The existing ESP32 Arduino test sketch works as-is: it streams lines like `X: 0 | Y: 2048 | X- | Button: RELEASED` at **115200 baud**. The Rust app maps `X-` to Left, `X+` to Right, `Y-` to Up, `Y+` to Down, and `Button: PRESSED` to Enter/select. Return to center to make another single move, or hold a direction for automatic repeat after 500 ms. For reliable short button presses, change the ESP32 sketch's `delay(150)` to `delay(20)`. Leave the joystick centered during ESP32 startup calibration.
 
-The app scans for USB serial ports (`/dev/ttyUSB*` or `/dev/ttyACM*` on Raspberry Pi OS), automatically reconnects when reattached, and remains usable with the keyboard if the controller is absent. To choose a port explicitly:
+The app supports automatic USB serial discovery and reconnection, but automatic discovery did not work reliably on the tested Raspberry Pi. For joystick operation, explicitly set `AAC_SERIAL_PORT` when launching the crate:
 
 ```sh
 AAC_SERIAL_PORT=/dev/ttyUSB0 cargo run --release
