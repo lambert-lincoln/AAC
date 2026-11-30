@@ -124,8 +124,9 @@ impl App {
             let (sender, receiver) = mpsc::channel();
             self.alert_result = Some(receiver);
             self.notice = "Sending caregiver alert...".into();
+            let message = self.message.clone();
             std::thread::spawn(move || {
-                let _ = sender.send(alert::send());
+                let _ = sender.send(alert::send(&message));
             });
         }
     }

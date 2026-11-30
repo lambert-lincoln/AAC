@@ -37,7 +37,7 @@ nano .env
 cargo run --release
 ```
 
-Set `KILAT_API_KEY` and `KILAT_TO_NUMBER` (country code, digits only). The `.env` file is ignored by Git. Navigate to **ALERT CAREGIVER** below the keyboard using the arrows or joystick, then press Enter or the joystick center button. This sends the fixed `AAC_ALERT_MESSAGE` through Kilat in a separate thread, keeping the keyboard responsive. No separate GPIO button or `rppal` is required. The status line reports API acceptance or failure; acceptance does not confirm WhatsApp delivery. Additional requests are blocked while an alert is sending. Demo mode does not send alerts.
+Set `KILAT_API_KEY` and `KILAT_TO_NUMBER` (country code, digits only). The `.env` file is ignored by Git. Navigate to **ALERT CAREGIVER** below the keyboard using the arrows or joystick, then press Enter or the joystick center button. This sends the current typed message through Kilat in a separate thread, keeping the keyboard responsive. The alert starts with `⚠️ *URGENT ALERT FROM PATIENT* ⚠️` on its own line, followed by the message (or `I need assistance.` if the message is blank). No separate GPIO button or `rppal` is required. The status line reports API acceptance or failure; acceptance does not confirm WhatsApp delivery. Additional requests are blocked while an alert is sending. Demo mode does not send alerts.
 
 ## Test the predictions
 

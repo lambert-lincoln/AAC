@@ -4,14 +4,24 @@ use reqwest::blocking::{Client, RequestBuilder};
 
 const URL: &str = "https://dxmnqemkssquaolmmyjy.supabase.co/functions/v1/api/v1/whatsapp/messages";
 
+fn format_message(message: &str) -> String {
+    let message = message.trim();
+    let body = if message.is_empty() {
+        "I need assistance."
+    } else {
+        message
+    };
+    format!("⚠️ *URGENT ALERT FROM PATIENT* ⚠️\n{body}")
+}
+
 fn request(client: &Client, key: &str, to: &str, message: &str) -> RequestBuilder {
     client
         .post(URL)
         .bearer_auth(key)
-        .json(&serde_json::json!({"to": to, "text": message}))
+        .json(&serde_json::json!({"to": to, "text": format_message(message)}))
 }
 
-pub fn send() -> String {
+pub fn send(message: &str) -> String {
     let key = env::var("KILAT_API_KEY").unwrap_or_default();
     let to = env::var("KILAT_TO_NUMBER").unwrap_or_default();
     if key.trim().is_empty() || to.is_empty() {
@@ -20,8 +30,6 @@ pub fn send() -> String {
     if !to.bytes().all(|b| b.is_ascii_digit()) || to.starts_with('0') {
         return "Alert unavailable: recipient must use country code and digits only".into();
     }
-    let message = env::var("AAC_ALERT_MESSAGE")
-        .unwrap_or_else(|_| "AAC caregiver alert: I need assistance.".into());
     let Ok(client) = Client::builder()
         .timeout(Duration::from_secs(20))
         .redirect(reqwest::redirect::Policy::none())
@@ -30,7 +38,7 @@ pub fn send() -> String {
         return "Caregiver alert failed: HTTP client unavailable".into();
     };
 
-    match request(&client, &key, &to, &message).send() {
+    match request(&client, &key, &to, message).send() {
         Ok(response) if response.status().is_success() => {
             "Caregiver alert accepted by Kilat".into()
         }
@@ -60,7 +68,17 @@ mod tests {
             serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
         assert_eq!(
             body,
-            serde_json::json!({"to": "6281234567890", "text": "Need assistance"})
+            serde_json::json!({"to": "6281234567890", "text": "⚠️ *URGENT ALERT FROM PATIENT* ⚠️\nNeed assistance"})
         );
+    }
+
+    #[test]
+    fn blank_alert_uses_assistance_fallback() {
+        for message in ["", "   \t\n"] {
+            assert_eq!(
+                format_message(message),
+                "⚠️ *URGENT ALERT FROM PATIENT* ⚠️\nI need assistance."
+            );
+        }
     }
 }
