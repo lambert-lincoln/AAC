@@ -74,3 +74,29 @@ sudo apt install espeak-ng
 ```
 
 Requires a terminal at least 66 columns by 24 rows. The predictor works entirely offline.
+
+## Prototype verification
+
+Run from the project directory:
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
+cargo test --release --locked
+cargo build --release --locked
+python3 tests/terminal_smoke.py target/release/aac-keyboard
+```
+
+The 61 Rust tests cover:
+
+| Area | Tests | What is verified |
+| --- | ---: | --- |
+| AAC application and TUI | 21 | Navigation, editing, suggestions, rendering, speech history, worker isolation and alert states |
+| Prediction and SQLite | 16 | Scoring formula, ranking, time-of-day matching, malformed rows, persistent history and demo isolation |
+| ESP32 input | 9 | Serial parsing, direction mapping, button transitions, center idle and repeat timing |
+| Kilat API | 15 | Exact HTTP payload and authorization, missing credentials, invalid recipients, local HTTP responses, connection failure and timeout |
+
+The POSIX terminal smoke script adds four end-to-end scenarios: invalid CLI argument handling; keyboard navigation through Speak and Alert Caregiver; demo safety and isolation; and demo reset. It launches the compiled binary in a real pseudo-terminal, uses a temporary SQLite database, substitutes a harmless speech executable, and explicitly disables live credentials and hardware access. The HTTP integration tests use a loopback server, not the Kilat service.
+
+Before the physical demonstration, manually verify on the Raspberry Pi: USB joystick detection and reconnection, audible speech through the speaker, display readability, and one authorized live caregiver alert with working Internet and credentials. HTTP acceptance is not proof of WhatsApp delivery. Do not rely on the prototype as the sole emergency communication method.

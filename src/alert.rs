@@ -14,9 +14,9 @@ fn format_message(message: &str) -> String {
     format!("⚠️ *URGENT ALERT FROM PATIENT* ⚠️\n{body}")
 }
 
-fn request(client: &Client, key: &str, to: &str, message: &str) -> RequestBuilder {
+fn request(client: &Client, url: &str, key: &str, to: &str, message: &str) -> RequestBuilder {
     client
-        .post(URL)
+        .post(url)
         .bearer_auth(key)
         .json(&serde_json::json!({"to": to, "text": format_message(message)}))
 }
@@ -24,6 +24,11 @@ fn request(client: &Client, key: &str, to: &str, message: &str) -> RequestBuilde
 pub fn send(message: &str) -> String {
     let key = env::var("KILAT_API_KEY").unwrap_or_default();
     let to = env::var("KILAT_TO_NUMBER").unwrap_or_default();
+    send_to(URL, &key, &to, message, Duration::from_secs(20))
+}
+
+// The production endpoint is fixed; tests use an isolated loopback server.
+fn send_to(url: &str, key: &str, to: &str, message: &str, timeout: Duration) -> String {
     if key.trim().is_empty() || to.is_empty() {
         return "Alert unavailable: set KILAT_API_KEY and KILAT_TO_NUMBER".into();
     }
@@ -31,14 +36,14 @@ pub fn send(message: &str) -> String {
         return "Alert unavailable: recipient must use country code and digits only".into();
     }
     let Ok(client) = Client::builder()
-        .timeout(Duration::from_secs(20))
+        .timeout(timeout)
         .redirect(reqwest::redirect::Policy::none())
         .build()
     else {
         return "Caregiver alert failed: HTTP client unavailable".into();
     };
 
-    match request(&client, &key, &to, message).send() {
+    match request(&client, url, key, to, message).send() {
         Ok(response) if response.status().is_success() => {
             "Caregiver alert accepted by Kilat".into()
         }
@@ -55,6 +60,7 @@ mod tests {
     fn builds_kilat_request_without_sending() {
         let request = request(
             &Client::new(),
+            URL,
             "test-key",
             "6281234567890",
             "Need assistance",
@@ -82,3 +88,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "alert_tests.rs"]
+mod regression;

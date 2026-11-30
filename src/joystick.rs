@@ -23,21 +23,20 @@ const REPEAT_INTERVAL: Duration = Duration::from_millis(150);
 pub fn start(sender: Sender<Action>) {
     thread::spawn(move || {
         loop {
-            if let Some(name) = serial_port() {
-                if let Ok(port) = serialport::new(name, BAUD)
+            if let Some(name) = serial_port()
+                && let Ok(port) = serialport::new(name, BAUD)
                     .timeout(Duration::from_secs(1))
                     .open()
-                {
-                    let mut reader = BufReader::new(port);
-                    let mut state = State::new();
-                    loop {
-                        let mut line = String::new();
-                        match reader.read_line(&mut line) {
-                            Ok(0) => break,
-                            Ok(_) => state.update(&line, Instant::now(), &sender),
-                            Err(error) if error.kind() == io::ErrorKind::TimedOut => continue,
-                            Err(_) => break,
-                        }
+            {
+                let mut reader = BufReader::new(port);
+                let mut state = State::new();
+                loop {
+                    let mut line = String::new();
+                    match reader.read_line(&mut line) {
+                        Ok(0) => break,
+                        Ok(_) => state.update(&line, Instant::now(), &sender),
+                        Err(error) if error.kind() == io::ErrorKind::TimedOut => continue,
+                        Err(_) => break,
                     }
                 }
             }
@@ -47,10 +46,10 @@ pub fn start(sender: Sender<Action>) {
 }
 
 fn serial_port() -> Option<String> {
-    if let Ok(name) = std::env::var("AAC_SERIAL_PORT") {
-        if !name.is_empty() {
-            return Some(name);
-        }
+    if let Ok(name) = std::env::var("AAC_SERIAL_PORT")
+        && !name.is_empty()
+    {
+        return Some(name);
     }
     serialport::available_ports()
         .ok()?
@@ -116,13 +115,12 @@ impl State {
             if let Some(action) = direction {
                 let _ = sender.send(action);
             }
-        } else if let Some(action) = direction {
-            if now.duration_since(self.held_since) >= REPEAT_DELAY
-                && now.duration_since(self.last_move) >= REPEAT_INTERVAL
-            {
-                self.last_move = now;
-                let _ = sender.send(action);
-            }
+        } else if let Some(action) = direction
+            && now.duration_since(self.held_since) >= REPEAT_DELAY
+            && now.duration_since(self.last_move) >= REPEAT_INTERVAL
+        {
+            self.last_move = now;
+            let _ = sender.send(action);
         }
 
         if pressed && !self.pressed {
@@ -192,3 +190,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "joystick_tests.rs"]
+mod regression;

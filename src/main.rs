@@ -116,6 +116,10 @@ impl App {
     }
 
     fn alert_caregiver(&mut self) {
+        self.alert_caregiver_with(alert::send);
+    }
+
+    fn alert_caregiver_with(&mut self, send: impl FnOnce(&str) -> String + Send + 'static) {
         if self.demo {
             self.notice = "Demo mode: no caregiver alert sent".into();
         } else if self.alert_result.is_some() {
@@ -126,12 +130,43 @@ impl App {
             self.notice = "Sending caregiver alert...".into();
             let message = self.message.clone();
             std::thread::spawn(move || {
-                let _ = sender.send(alert::send(&message));
+                let _ = sender.send(send(&message));
             });
         }
     }
 
+    fn poll_alert(&mut self) -> bool {
+        let Some(receiver) = &self.alert_result else {
+            return false;
+        };
+        let notice = match receiver.try_recv() {
+            Ok(notice) => notice,
+            Err(mpsc::TryRecvError::Disconnected) => "Caregiver alert failed".into(),
+            Err(mpsc::TryRecvError::Empty) => return false,
+        };
+        self.notice = notice;
+        self.alert_result = None;
+        true
+    }
+
     fn speak(&mut self) {
+        let program = if cfg!(target_os = "macos") {
+            "say"
+        } else {
+            "espeak-ng"
+        };
+        self.speak_with(|message| {
+            Command::new(program)
+                .arg(message)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map(|_| ())
+                .map_err(|_| format!("Speech unavailable: install {program}"))
+        });
+    }
+
+    fn speak_with(&mut self, speak: impl FnOnce(&str) -> Result<(), String>) {
         if self.message.trim().is_empty() {
             self.notice = "Enter a message first".into();
             return;
@@ -142,19 +177,9 @@ impl App {
             return;
         }
 
-        let program = if cfg!(target_os = "macos") {
-            "say"
-        } else {
-            "espeak-ng"
-        };
-        match Command::new(program)
-            .arg(&self.message)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-        {
-            Ok(_) => self.notice = "Speaking".into(),
-            Err(_) => self.notice = format!("Speech unavailable: install {program}"),
+        match speak(&self.message) {
+            Ok(()) => self.notice = "Speaking".into(),
+            Err(notice) => self.notice = notice,
         }
     }
 }
@@ -200,20 +225,20 @@ fn run(terminal: &mut ratatui::DefaultTerminal, mut app: App) -> io::Result<()> 
             needs_redraw = false;
         }
         if event::poll(Duration::from_millis(50))? {
-            if let Event::Key(key) = event::read()? {
-                if key.kind == KeyEventKind::Press {
-                    let action = match key.code {
-                        KeyCode::Esc => return Ok(()),
-                        KeyCode::Up => Some(Action::Up),
-                        KeyCode::Down => Some(Action::Down),
-                        KeyCode::Left => Some(Action::Left),
-                        KeyCode::Right => Some(Action::Right),
-                        KeyCode::Enter => Some(Action::Select),
-                        _ => None,
-                    };
-                    if let Some(action) = action {
-                        apply_action(&mut app, action);
-                    }
+            if let Event::Key(key) = event::read()?
+                && key.kind == KeyEventKind::Press
+            {
+                let action = match key.code {
+                    KeyCode::Esc => return Ok(()),
+                    KeyCode::Up => Some(Action::Up),
+                    KeyCode::Down => Some(Action::Down),
+                    KeyCode::Left => Some(Action::Left),
+                    KeyCode::Right => Some(Action::Right),
+                    KeyCode::Enter => Some(Action::Select),
+                    _ => None,
+                };
+                if let Some(action) = action {
+                    apply_action(&mut app, action);
                 }
             }
             needs_redraw = true;
@@ -222,18 +247,7 @@ fn run(terminal: &mut ratatui::DefaultTerminal, mut app: App) -> io::Result<()> 
             apply_action(&mut app, action);
             needs_redraw = true;
         }
-        if let Some(receiver) = &app.alert_result {
-            let notice = match receiver.try_recv() {
-                Ok(notice) => Some(notice),
-                Err(mpsc::TryRecvError::Disconnected) => Some("Caregiver alert failed".into()),
-                Err(mpsc::TryRecvError::Empty) => None,
-            };
-            if let Some(notice) = notice {
-                app.notice = notice;
-                app.alert_result = None;
-                needs_redraw = true;
-            }
-        }
+        needs_redraw |= app.poll_alert();
     }
 }
 
@@ -476,3 +490,7 @@ mod tests {
         assert!(app.alert_result.is_some());
     }
 }
+
+#[cfg(test)]
+#[path = "app_tests.rs"]
+mod regression;
