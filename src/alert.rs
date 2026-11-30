@@ -1,59 +1,66 @@
-use std::sync::mpsc::Sender;
+use std::{env, time::Duration};
 
-#[cfg(target_os = "linux")]
-pub fn start(sender: Sender<String>) {
-    std::thread::spawn(move || {
-        if let Err(error) = listen(&sender) {
-            let _ = sender.send(format!("Alert unavailable: {error}"));
-        }
-    });
+use reqwest::blocking::{Client, RequestBuilder};
+
+const URL: &str = "https://dxmnqemkssquaolmmyjy.supabase.co/functions/v1/api/v1/whatsapp/messages";
+
+fn request(client: &Client, key: &str, to: &str, message: &str) -> RequestBuilder {
+    client
+        .post(URL)
+        .bearer_auth(key)
+        .json(&serde_json::json!({"to": to, "text": message}))
 }
 
-#[cfg(not(target_os = "linux"))]
-pub fn start(_sender: Sender<String>) {}
-
-#[cfg(target_os = "linux")]
-fn listen(sender: &Sender<String>) -> Result<(), Box<dyn std::error::Error>> {
-    use reqwest::blocking::Client;
-    use rppal::gpio::{Gpio, Trigger};
-    use std::{env, time::Duration};
-
+pub fn send() -> String {
     let key = env::var("KILAT_API_KEY").unwrap_or_default();
     let to = env::var("KILAT_TO_NUMBER").unwrap_or_default();
     if key.trim().is_empty() || to.is_empty() {
-        return Err("set KILAT_API_KEY and KILAT_TO_NUMBER in .env".into());
+        return "Alert unavailable: set KILAT_API_KEY and KILAT_TO_NUMBER".into();
     }
     if !to.bytes().all(|b| b.is_ascii_digit()) || to.starts_with('0') {
-        return Err("recipient must use country code and digits only".into());
+        return "Alert unavailable: recipient must use country code and digits only".into();
     }
-    let gpio: u8 = env::var("AAC_ALERT_GPIO")
-        .unwrap_or_else(|_| "17".into())
-        .parse()?;
     let message = env::var("AAC_ALERT_MESSAGE")
         .unwrap_or_else(|_| "AAC caregiver alert: I need assistance.".into());
-    let client = Client::builder().timeout(Duration::from_secs(20)).build()?;
-    let mut button = Gpio::new()?.get(gpio)?.into_input_pullup();
-    button.set_interrupt(Trigger::FallingEdge, Some(Duration::from_millis(50)))?;
+    let Ok(client) = Client::builder()
+        .timeout(Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+    else {
+        return "Caregiver alert failed: HTTP client unavailable".into();
+    };
 
-    while button.poll_interrupt(true, None)?.is_some() {
-        if sender.send("Sending caregiver alert...".into()).is_err() {
-            break;
+    match request(&client, &key, &to, &message).send() {
+        Ok(response) if response.status().is_success() => {
+            "Caregiver alert accepted by Kilat".into()
         }
-        let result = client
-            .post("https://dxmnqemkssquaolmmyjy.supabase.co/functions/v1/api/v1/whatsapp/messages")
-            .bearer_auth(&key)
-            .json(&serde_json::json!({"to": &to, "text": &message}))
-            .send();
-        let notice = match result {
-            Ok(response) if response.status().is_success() => {
-                "Caregiver alert accepted by Kilat".into()
-            }
-            Ok(response) => format!("Caregiver alert failed: HTTP {}", response.status()),
-            Err(_) => "Caregiver alert failed: network error or timeout".into(),
-        };
-        if sender.send(notice).is_err() {
-            break;
-        }
+        Ok(response) => format!("Caregiver alert failed: HTTP {}", response.status()),
+        Err(_) => "Caregiver alert failed: network error or timeout".into(),
     }
-    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_kilat_request_without_sending() {
+        let request = request(
+            &Client::new(),
+            "test-key",
+            "6281234567890",
+            "Need assistance",
+        )
+        .build()
+        .unwrap();
+        assert_eq!(request.method(), reqwest::Method::POST);
+        assert_eq!(request.url().as_str(), URL);
+        assert_eq!(request.headers()["authorization"], "Bearer test-key");
+        let body: serde_json::Value =
+            serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({"to": "6281234567890", "text": "Need assistance"})
+        );
+    }
 }

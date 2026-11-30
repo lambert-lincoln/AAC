@@ -22,11 +22,12 @@ mod joystick;
 use history::Prediction;
 use joystick::Action;
 
-const KEYS: [&[&str]; 4] = [
+const KEYS: [&[&str]; 5] = [
     &["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
     &["A", "S", "D", "F", "G", "H", "J", "K", "L"],
     &["Z", "X", "C", "V", "B", "N", "M"],
     &["SPACE", "BACK", ".", "?", "SPEAK", "CLEAR"],
+    &["ALERT CAREGIVER"],
 ];
 
 struct App {
@@ -37,10 +38,12 @@ struct App {
     suggestions: Vec<Prediction>,
     notice: String,
     db: Connection,
+    demo: bool,
+    alert_result: Option<mpsc::Receiver<String>>,
 }
 
 impl App {
-    fn new(db: Connection) -> rusqlite::Result<Self> {
+    fn new(db: Connection, demo: bool) -> rusqlite::Result<Self> {
         let mut app = Self {
             message: String::new(),
             row: 0,
@@ -49,6 +52,8 @@ impl App {
             suggestions: Vec::new(),
             notice: String::new(),
             db,
+            demo,
+            alert_result: None,
         };
         app.refresh()?;
         Ok(app)
@@ -99,10 +104,29 @@ impl App {
             }
             "CLEAR" => self.message.clear(),
             "SPEAK" => self.speak(),
+            "ALERT CAREGIVER" => {
+                self.alert_caregiver();
+                return;
+            }
             key => self.message.push_str(&key.to_ascii_lowercase()),
         }
         if let Err(error) = self.refresh() {
             self.notice = format!("History error: {error}");
+        }
+    }
+
+    fn alert_caregiver(&mut self) {
+        if self.demo {
+            self.notice = "Demo mode: no caregiver alert sent".into();
+        } else if self.alert_result.is_some() {
+            self.notice = "Caregiver alert already sending...".into();
+        } else {
+            let (sender, receiver) = mpsc::channel();
+            self.alert_result = Some(receiver);
+            self.notice = "Sending caregiver alert...".into();
+            std::thread::spawn(move || {
+                let _ = sender.send(alert::send());
+            });
         }
     }
 
@@ -156,21 +180,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             history::seed_mock(&mut db, Local::now())?;
         }
     }
-    let app = App::new(db)?;
+    let app = App::new(db, demo)?;
     let mut terminal = ratatui::init();
-    let result = run(&mut terminal, app, demo);
+    let result = run(&mut terminal, app);
     ratatui::restore();
     result?;
     Ok(())
 }
 
-fn run(terminal: &mut ratatui::DefaultTerminal, mut app: App, demo: bool) -> io::Result<()> {
+fn run(terminal: &mut ratatui::DefaultTerminal, mut app: App) -> io::Result<()> {
     let (sender, receiver) = mpsc::channel();
     joystick::start(sender);
-    let (alert_sender, alert_receiver) = mpsc::channel();
-    if !demo {
-        alert::start(alert_sender);
-    }
     let mut needs_redraw = true;
 
     loop {
@@ -201,9 +221,17 @@ fn run(terminal: &mut ratatui::DefaultTerminal, mut app: App, demo: bool) -> io:
             apply_action(&mut app, action);
             needs_redraw = true;
         }
-        while let Ok(notice) = alert_receiver.try_recv() {
-            app.notice = notice;
-            needs_redraw = true;
+        if let Some(receiver) = &app.alert_result {
+            let notice = match receiver.try_recv() {
+                Ok(notice) => Some(notice),
+                Err(mpsc::TryRecvError::Disconnected) => Some("Caregiver alert failed".into()),
+                Err(mpsc::TryRecvError::Empty) => None,
+            };
+            if let Some(notice) = notice {
+                app.notice = notice;
+                app.alert_result = None;
+                needs_redraw = true;
+            }
         }
     }
 }
@@ -231,7 +259,7 @@ fn render(frame: &mut Frame, app: &App) {
         Constraint::Length(1),
         Constraint::Length(3),
         Constraint::Length(5),
-        Constraint::Length(9),
+        Constraint::Length(11),
         Constraint::Length(1),
         Constraint::Length(1),
     ])
@@ -281,12 +309,17 @@ fn render(frame: &mut Frame, app: &App) {
     for (row, keys) in KEYS.iter().enumerate() {
         let mut spans = Vec::new();
         for (col, key) in keys.iter().enumerate() {
-            let width = if row == 3 { 7 } else { 3 };
+            let width = if row >= 3 { key.len().max(7) } else { 3 };
             let cell = format!(" {:^width$} ", key);
             let style = if app.suggestion.is_none() && row == app.row && col == app.col {
                 Style::default()
                     .fg(Color::Black)
                     .bg(Color::Green)
+                    .add_modifier(Modifier::BOLD)
+            } else if *key == "ALERT CAREGIVER" {
+                Style::default()
+                    .fg(Color::White)
+                    .bg(Color::Red)
                     .add_modifier(Modifier::BOLD)
             } else {
                 Style::default().fg(Color::White).bg(Color::DarkGray)
@@ -330,7 +363,7 @@ mod tests {
             [],
         )
         .unwrap();
-        App::new(db).unwrap()
+        App::new(db, true).unwrap()
     }
 
     #[test]
@@ -408,5 +441,37 @@ mod tests {
             .unwrap();
         assert_eq!(count, 0);
         assert!(app.suggestions.is_empty());
+    }
+
+    #[test]
+    fn caregiver_button_is_reachable_and_demo_does_not_send_or_save() {
+        let mut app = app();
+        app.message = "need water".into();
+        for _ in 0..4 {
+            apply_action(&mut app, Action::Down);
+        }
+        assert_eq!(KEYS[app.row][app.col], "ALERT CAREGIVER");
+        apply_action(&mut app, Action::Select);
+        assert_eq!(app.notice, "Demo mode: no caregiver alert sent");
+        assert!(app.alert_result.is_none());
+        assert_eq!(app.message, "need water");
+        assert_eq!(
+            app.db
+                .query_row("SELECT COUNT(*) FROM history", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn caregiver_button_prevents_overlapping_requests() {
+        let mut app = app();
+        app.demo = false;
+        let (_sender, receiver) = mpsc::channel();
+        app.alert_result = Some(receiver);
+        app.row = 4;
+        app.select();
+        assert_eq!(app.notice, "Caregiver alert already sending...");
+        assert!(app.alert_result.is_some());
     }
 }
