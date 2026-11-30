@@ -1,3 +1,4 @@
 /target/
 /data/history.db
 /data/history.db-*
+/.env

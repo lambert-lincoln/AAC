@@ -16,6 +16,7 @@ use ratatui::{
 };
 use rusqlite::Connection;
 
+mod alert;
 mod history;
 mod joystick;
 use history::Prediction;
@@ -134,6 +135,7 @@ impl App {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    dotenvy::dotenv().ok();
     let mode = std::env::args().nth(1);
     if !matches!(
         mode.as_deref(),
@@ -156,15 +158,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let app = App::new(db)?;
     let mut terminal = ratatui::init();
-    let result = run(&mut terminal, app);
+    let result = run(&mut terminal, app, demo);
     ratatui::restore();
     result?;
     Ok(())
 }
 
-fn run(terminal: &mut ratatui::DefaultTerminal, mut app: App) -> io::Result<()> {
+fn run(terminal: &mut ratatui::DefaultTerminal, mut app: App, demo: bool) -> io::Result<()> {
     let (sender, receiver) = mpsc::channel();
     joystick::start(sender);
+    let (alert_sender, alert_receiver) = mpsc::channel();
+    if !demo {
+        alert::start(alert_sender);
+    }
     let mut needs_redraw = true;
 
     loop {
@@ -193,6 +199,10 @@ fn run(terminal: &mut ratatui::DefaultTerminal, mut app: App) -> io::Result<()> 
         }
         while let Ok(action) = receiver.try_recv() {
             apply_action(&mut app, action);
+            needs_redraw = true;
+        }
+        while let Ok(notice) = alert_receiver.try_recv() {
+            app.notice = notice;
             needs_redraw = true;
         }
     }

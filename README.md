@@ -26,6 +26,21 @@ AAC_SERIAL_PORT=/dev/ttyUSB0 cargo run --release
 
 Find your actual port with `ls /dev/ttyUSB* /dev/ttyACM* 2>/dev/null`. Close the Arduino Serial Monitor before running the Rust app. If Linux denies access, add your account to the `dialout` group using `sudo usermod -aG dialout "$USER"` and sign out and back in.
 
+## WhatsApp caregiver alert (Raspberry Pi)
+
+Connect a normally open button between BCM GPIO17 (physical pin 11) and GND (physical pin 14). The internal pull-up is enabled; no external voltage is needed. Use a different unused GPIO by changing `AAC_ALERT_GPIO`.
+
+Connect your WhatsApp account in the Kilat dashboard and create a send-only API key. From the project directory:
+
+```sh
+cp .env.example .env
+chmod 600 .env
+nano .env
+cargo run --release
+```
+
+Set `KILAT_API_KEY` and `KILAT_TO_NUMBER` (country code, digits only). The `.env` file is ignored by Git. A button press sends the configured fixed message through Kilat in a separate thread, keeping the AAC keyboard responsive. The status line reports API acceptance or failure; acceptance does not confirm WhatsApp delivery. Demo mode disables alerts. macOS does not access Raspberry Pi GPIO.
+
 ## Test the predictions
 
 ```sh
